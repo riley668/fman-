@@ -15,9 +15,12 @@
 //! Look or the gallery asks about one specific file.
 
 use crate::model;
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 fn cache_home() -> PathBuf {
     std::env::var("XDG_CACHE_HOME")
@@ -50,7 +53,18 @@ pub fn supports(ext: &str) -> bool {
     model::is_video_ext(ext) || is_office_ext(ext)
 }
 
-/// The freedesktop cache path for a file, if some thumbnailer already made one.
+/// True when `art` is at least as new as `source`, so it still matches it.
+fn newer_than(art: &Path, source: &Path) -> bool {
+    fs::metadata(art)
+        .and_then(|m| m.modified())
+        .ok()
+        .zip(fs::metadata(source).and_then(|m| m.modified()).ok())
+        .map(|(art, source)| art >= source)
+        .unwrap_or(false)
+}
+
+/// The cache path for a file, if some thumbnailer already made one. This is a
+/// pure lookup: it never decodes, renders or spawns anything.
 pub fn cached(path: &Path) -> Option<PathBuf> {
     let key = md5_hex(uri_for(path).as_bytes());
     for size in ["x-large", "large", "normal"] {
@@ -62,13 +76,24 @@ pub fn cached(path: &Path) -> Option<PathBuf> {
             return Some(candidate);
         }
     }
+    // Artwork this app made earlier: a picture's 256 px copy, a video frame or
+    // an Office page. Only when it is newer than the file it came from.
+    let mine = generated_dir().join(format!("{key}.png"));
+    if mine.is_file() && newer_than(&mine, path) {
+        return Some(mine);
+    }
     None
 }
 
 /// Cached thumbnail path for a listing row (computed only for supported types,
 /// so ordinary files pay nothing).
+///
+/// Images are included here on purpose: the desktop's cache holds a 128–256 px
+/// PNG for most of them, and showing that costs a fraction of what decoding the
+/// full-size photo costs the web view. Nothing is generated — a picture with no
+/// cached artwork simply falls back to the file itself in the UI.
 pub fn thumb_for(path: &Path, ext: &str) -> Option<String> {
-    if !supports(ext) {
+    if !supports(ext) && !model::is_image_ext(ext) {
         return None;
     }
     cached(path).map(|p| p.to_string_lossy().to_string())
@@ -115,6 +140,29 @@ fn video_thumb(input: &Path, out: &Path) -> bool {
     ffmpeg_frame(&input, &out, "1") || ffmpeg_frame(&input, &out, "0")
 }
 
+/// Longest edge of a generated picture thumbnail, in pixels.
+const IMAGE_EDGE: u32 = 256;
+
+/// Downscale a picture into the cache.
+///
+/// The web view otherwise decodes the whole file for a 64 px icon: a 24 MP
+/// photo costs about 96 MB that way, and a folder of them is what made the
+/// window hang and die. 256 px is enough for the icon, the list row and the
+/// gallery strip.
+fn image_thumb(input: &Path, out: &Path) -> bool {
+    let Ok(reader) = image::ImageReader::open(input) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    let Ok(img) = reader.decode() else {
+        return false;
+    };
+    // `thumbnail` keeps the aspect ratio and is the cheap filter on purpose.
+    img.thumbnail(IMAGE_EDGE, IMAGE_EDGE).save(out).is_ok()
+}
+
 fn office_thumb(input: &Path, out: &Path) -> bool {
     let dir = generated_dir().join("office");
     if fs::create_dir_all(&dir).is_err() {
@@ -142,7 +190,8 @@ pub fn ensure(input: &str) -> Result<Option<String>, String> {
         return Ok(Some(hit.to_string_lossy().to_string()));
     }
     let ext = ext_of(&path);
-    if !supports(&ext) {
+    let picture = model::is_image_ext(&ext);
+    if !supports(&ext) && !picture {
         return Ok(None);
     }
     let dir = generated_dir();
@@ -151,17 +200,13 @@ pub fn ensure(input: &str) -> Result<Option<String>, String> {
     let out = dir.join(format!("{}.png", md5_hex(uri_for(&path).as_bytes())));
 
     // A thumbnail newer than its source is still valid.
-    let fresh = fs::metadata(&out)
-        .and_then(|m| m.modified())
-        .ok()
-        .zip(fs::metadata(&path).and_then(|m| m.modified()).ok())
-        .map(|(thumb, source)| thumb >= source)
-        .unwrap_or(false);
-    if fresh {
+    if newer_than(&out, &path) {
         return Ok(Some(out.to_string_lossy().to_string()));
     }
 
-    let made = if model::is_video_ext(&ext) {
+    let made = if picture {
+        image_thumb(&path, &out)
+    } else if model::is_video_ext(&ext) {
         video_thumb(&path, &out)
     } else {
         office_thumb(&path, &out)
@@ -170,6 +215,60 @@ pub fn ensure(input: &str) -> Result<Option<String>, String> {
         Ok(Some(out.to_string_lossy().to_string()))
     } else {
         Ok(None)
+    }
+}
+
+/* ------------------------------------------------------- background warm-up */
+
+/// Pictures waiting for artwork. One worker drains it, so a folder of photos
+/// never runs hundreds of decodes at the same time.
+fn queue() -> &'static Mutex<VecDeque<PathBuf>> {
+    static QUEUE: OnceLock<Mutex<VecDeque<PathBuf>>> = OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// True while the worker thread runs.
+static WORKER: AtomicBool = AtomicBool::new(false);
+
+/// At most this many pictures are queued from one listing.
+const WARM_BATCH: usize = 400;
+
+/// Ask for artwork in the background. The listing only ever *looks up* the
+/// cache, so a folder opens at once; the next refresh (the UI polls every
+/// 2.5 s) carries the finished thumbnails.
+pub fn warm(paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    {
+        let Ok(mut q) = queue().lock() else { return };
+        q.extend(paths.into_iter().take(WARM_BATCH));
+    }
+    if WORKER.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("finder-thumbs".into())
+        .spawn(|| loop {
+            let next = queue().lock().ok().and_then(|mut q| q.pop_front());
+            match next {
+                Some(path) => {
+                    let _ = ensure(&path.to_string_lossy());
+                }
+                None => {
+                    WORKER.store(false, Ordering::SeqCst);
+                    // A path may have arrived between the empty read and the
+                    // flag reset; take the worker back if so.
+                    let pending = queue().lock().map(|q| !q.is_empty()).unwrap_or(false);
+                    if pending && !WORKER.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+        });
+    if spawned.is_err() {
+        WORKER.store(false, Ordering::SeqCst);
     }
 }
 
@@ -265,5 +364,23 @@ mod tests {
     #[test]
     fn unknown_files_have_no_thumbnail() {
         assert!(ensure("/nonexistent/notes.txt").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_big_picture_becomes_a_small_png() {
+        let dir = std::env::temp_dir().join(format!("finder-thumb-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("big.png");
+        // Noise does not compress, so the source stays clearly larger.
+        let img = image::RgbImage::from_fn(1200, 900, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8])
+        });
+        img.save(&src).unwrap();
+
+        let out = ensure(&src.to_string_lossy()).unwrap().expect("artwork");
+        let (w, h) = image::image_dimensions(&out).unwrap();
+        assert!(w <= IMAGE_EDGE && h <= IMAGE_EDGE, "got {w}x{h}");
+        assert!(fs::metadata(&out).unwrap().len() < fs::metadata(&src).unwrap().len());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

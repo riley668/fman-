@@ -7,6 +7,13 @@ const IMAGE_EXTS = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico",
 ]);
 
+/**
+ * A picture this small decodes in a few milliseconds, so it can be shown
+ * directly. Anything bigger waits for the backend's 256 px thumbnail: decoding
+ * a full photo for a tiny icon is what hung the window.
+ */
+const INLINE_IMAGE_LIMIT = 1_500_000;
+
 export function isImage(entry: Entry): boolean {
   return !entry.is_dir && IMAGE_EXTS.has(entry.ext);
 }
@@ -52,7 +59,7 @@ export function EntryIcon({
     );
   }
 
-  if (thumbs && isImage(entry) && !broken && entry.size > 0) {
+  if (thumbs && isImage(entry) && !broken && entry.size > 0 && entry.size <= INLINE_IMAGE_LIMIT) {
     return (
       <img
         className="thumb"
@@ -95,7 +102,7 @@ export function RowIcon({ entry }: { entry: Entry }) {
       />
     );
   }
-  if (isImage(entry)) {
+  if (isImage(entry) && entry.size <= INLINE_IMAGE_LIMIT) {
     return (
       <img
         className="thumb"

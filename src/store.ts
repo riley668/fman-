@@ -342,6 +342,8 @@ const jobDest = new Map<string, string>();
 const mountAttempted = new Set<string>();
 /** Pending single-click open, cancelled when another click arrives first. */
 let pendingOpen: number | null = null;
+/** True while a live-refresh listing is in flight, so polls cannot pile up. */
+let liveRefreshBusy = false;
 
 /**
  * Subscribe to just the fields a component uses.
@@ -684,12 +686,18 @@ export const useStore = create<FinderStore>((set, get) => {
 
     refreshIfChanged: async () => {
       const s = get();
-      if (!s.cwd || s.searchResults) return;
+      // A slow folder (a network share, /usr/lib) can take longer to list than
+      // the poll interval. Without this guard the polls stack up and every
+      // reply is a full listing held in memory, which grows without limit.
+      if (liveRefreshBusy || !s.cwd || s.searchResults) return;
+      liveRefreshBusy = true;
       let listing: DirListing;
       try {
         listing = await api.list(s.cwd);
       } catch {
         return;
+      } finally {
+        liveRefreshBusy = false;
       }
       // Cheap signature: another app's writes change mtime or the entry set.
       const signature = (list: Entry[]) =>

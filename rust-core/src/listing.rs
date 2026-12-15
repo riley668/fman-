@@ -116,16 +116,24 @@ pub fn list_dir(input: &str) -> Result<DirListing, String> {
     let read = fs::read_dir(&path).map_err(|e| describe(&path, &e))?;
     let mut entries: Vec<Entry> = Vec::with_capacity(64);
     let mut hidden_count = 0usize;
+    // Pictures with no cached artwork are queued for a background downscale;
+    // the listing itself stays a pure cache lookup, so it never waits.
+    let mut pending_thumbs: Vec<PathBuf> = Vec::new();
     for item in read {
         // An unreadable entry must not fail the whole listing.
         if let Ok(item) = item {
-            let entry = entry_of(&item.path());
+            let path = item.path();
+            let entry = entry_of(&path);
             if entry.hidden {
                 hidden_count += 1;
+            }
+            if entry.thumb.is_none() && crate::model::is_image_ext(&entry.ext) {
+                pending_thumbs.push(path);
             }
             entries.push(entry);
         }
     }
+    crate::thumbs::warm(pending_thumbs);
     let name = if path == Path::new("/") {
         "Macintosh HD".to_string()
     } else {
