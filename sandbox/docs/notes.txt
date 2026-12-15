@@ -1,9 +1,0 @@
-Finder Linux — quick look notes
-==============================
-
-This folder exists so the app can be exercised against real files:
-ten files, two folders, a text document, a PNG and a PDF.
-
-- Space opens Quick Look
-- Return opens the selected item
-- Delete moves it to the trash
