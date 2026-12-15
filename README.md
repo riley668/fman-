@@ -5,21 +5,7 @@ A macOS Finder–inspired file manager for Linux, built with **Tauri 2**, **Reac
 navigation sidebar on the **right** edge of the window, which is the one deliberate departure from
 Finder's familiar layout.
 
-![Icon view](docs/screenshots/icon-view.png)
 
-| | |
-|---|---|
-| ![List view](docs/screenshots/list-view.png) | ![Column view](docs/screenshots/column-view.png) |
-| ![Gallery](docs/screenshots/gallery-view.png) | ![Quick Look](docs/screenshots/quick-look.png) |
-| ![Dark mode](docs/screenshots/dark-mode.png) | ![Context menu](docs/screenshots/context-menu.png) |
-
-Installed and running on the desktop (the palette below is sampled from it):
-
-![Installed app](docs/screenshots/installed-app.png)
-
-![Settings](docs/screenshots/settings.png)
-
----
 
 ## Architecture
 
