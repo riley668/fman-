@@ -1,7 +1,11 @@
-node_modules/
-dist/
-rust-core/target/
-src-tauri/target/
-src-tauri/gen/
-.shots/
-*.log
+# fman (python)
+.venv/
+__pycache__/
+*.pyc
+shots/
+
+# legacy GUI app build output
+legacy/node_modules/
+legacy/src-tauri/target/
+legacy/rust-core/target/
+legacy/dist/

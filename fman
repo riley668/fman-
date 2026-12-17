@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Launcher for the fman TUI file manager: runs it from its own venv so it works
+# no matter which folder you launch it from.
+set -euo pipefail
+here="$(dirname "$(readlink -f "$0")")"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/.venv/bin/python" -m fileman "$@"

@@ -1,0 +1,116 @@
+"""fman themes: the "carl" palette, taken from ~/.config/nchat/color.conf.
+
+nchat (installed as `carl` here) keeps its colours in flat key=value form with empty
+backgrounds, i.e. it draws on the terminal's own background and marks the selection
+with `reverse`. These themes translate that palette to a full set of backgrounds so
+fman looks like the same program, and keep a transparent variant for wallpapers.
+"""
+
+from __future__ import annotations
+
+from textual.theme import Theme
+
+# ---------------------------------------------------------------- the carl palette
+
+C = {
+    "fg": "#dedede",        # default_color_fg
+    "dim": "#8a8a8a",       # dialog_shaded / help / attachment
+    "dimmer": "#787878",    # history_text_sent
+    "sand": "#d3c8b4",      # history_name_recv
+    "sand_dark": "#b9a888", # history_name_recv_group
+    "moss": "#b5c48f",      # history_name_sent
+    "green": "#8fae72",     # history_text_recv
+    "pale": "#d5e6c7",      # status / reaction
+    "white": "#ffffff",     # entry / unread
+    "graphite": "#2e2e2e",  # listborder
+    "yellow": "#fdd633",    # usercolor 3
+    "red": "#f28b82",       # usercolor 4
+    "gray": "#c7c7c7",      # usercolor 5
+}
+
+# backgrounds are derived: carl leaves them empty (terminal default), so fman supplies
+# a warm near-black that keeps the same low-contrast, paper-on-slate feel
+BG = "#1a1a17"
+SURFACE = "#1f201c"
+PANEL = "#24251f"
+BOOST = "#2e2e2e"
+
+CARL = Theme(
+    name="carl",
+    primary=C["sand"],
+    secondary=C["sand_dark"],
+    accent="#6c7a52",  # moss, darkened so #dedede text sits on it comfortably
+    success=C["green"],
+    warning=C["yellow"],
+    error=C["red"],
+    foreground=C["fg"],
+    background=BG,
+    surface=SURFACE,
+    panel=PANEL,
+    boost=BOOST,
+    dark=True,
+)
+
+CARL_CLEAR = Theme(
+    name="carl-clear",
+    primary=C["sand"],
+    secondary=C["sand_dark"],
+    accent="#55603f",
+    success=C["green"],
+    warning=C["yellow"],
+    error=C["red"],
+    foreground=C["fg"],
+    background="transparent",  # let the terminal/wallpaper show through
+    surface="transparent",
+    panel="#00000055",
+    boost="#2e2e2e88",
+    dark=True,
+)
+
+# ------------------------------------------------------------------- row palette
+
+CARL_ROWS = {
+    "dir": f"bold {C['sand']}",
+    "exec": C["moss"],
+    "link": C["sand_dark"],
+    "size": C["dim"],
+    "mtime": C["dimmer"],
+    "marker": C["yellow"],
+    "glyph": C["sand_dark"],
+}
+
+DEFAULT_ROWS = {
+    "dir": "bold cyan",
+    "exec": "green",
+    "link": "magenta",
+    "size": "dim",
+    "mtime": "dim",
+    "marker": "yellow",
+    "glyph": "cyan",
+}
+
+PALETTES = {"carl": CARL_ROWS, "carl-clear": CARL_ROWS}
+
+THEME_ORDER = [
+    "carl",
+    "carl-clear",
+    "textual-dark",
+    "gruvbox",
+    "tokyo-night",
+    "nord",
+    "catppuccin-mocha",
+    "rose-pine",
+    "textual-light",
+    "catppuccin-latte",
+]
+
+
+def palette_for(theme: str | None) -> dict[str, str]:
+    """Row colours for the active theme (falls back to the stock Textual look)."""
+    return PALETTES.get(theme or "", DEFAULT_ROWS)
+
+
+def register(app) -> None:
+    """Teach an app about the carl themes."""
+    app.register_theme(CARL)
+    app.register_theme(CARL_CLEAR)
