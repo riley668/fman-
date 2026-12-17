@@ -11,8 +11,8 @@ from .fsops import (
     delete_paths,
     make_dir,
     rename_path,
-    transfer,
 )
+from .transfer import TransferScreen, clock
 from .trash import restore_paths, trash_home, trash_paths
 
 BAD_NAME = ("", ".", "..")
@@ -51,13 +51,25 @@ class CommandMixin:
         self.action_clear_selection()  # type: ignore[attr-defined]
 
     def action_paste(self) -> None:
+        """Hand the job to the progress dialog, which runs it in a worker thread."""
         clip = self.clip  # type: ignore[attr-defined]
         if not clip:
             self.notify_error("clipboard is empty")  # type: ignore[attr-defined]
             return
         dest = self.cwd  # type: ignore[attr-defined]
         move = self.clip_mode == "cut"  # type: ignore[attr-defined]
-        done, failed = transfer(clip, dest, move=move)
+        self.push_screen(TransferScreen(clip, dest, move), self.after_paste)  # type: ignore[attr-defined]
+
+    def after_paste(self, result: dict | None) -> None:
+        if not result:
+            return
+        done = result["done"]
+        failed = result["failed"]
+        elapsed = result["elapsed"]
+        cancelled = result["cancelled"]
+        clip = self.clip  # type: ignore[attr-defined]
+        move = self.clip_mode == "cut"  # type: ignore[attr-defined]
+        dest = self.cwd  # type: ignore[attr-defined]
         focus = done[0][1].name if done else None
         if move and done:
             # anything that actually left its old home is off the cut clipboard
@@ -65,11 +77,16 @@ class CommandMixin:
             if not self.clip:
                 self.clip_mode = ""  # type: ignore[attr-defined]
         if done:
-            what = "moved" if move else "pasted"
-            self.notify_ok(f"{what} {_count(len(done))} into {dest.name or dest}")
+            what = "moved" if move else "copied"
+            self.notify_ok(  # type: ignore[attr-defined]
+                f"{what} {_count(len(done))} into {dest.name or dest} in {clock(elapsed)}"
+            )
             self.push_undo(f"{what} {_count(len(done))}", self._undo_paste(done, move))  # type: ignore[attr-defined]
+        if cancelled:
+            self.notify_ok("stopped — finished items kept, a half-copied item is left in place")  # type: ignore[attr-defined]
         for path, error in failed:
-            self.notify_error(f"{path.name}: {error}")  # type: ignore[attr-defined]
+            if error != "cancelled":
+                self.notify_error(f"{path.name}: {error}")  # type: ignore[attr-defined]
         self.call_later(self.reload, focus)  # type: ignore[attr-defined]
 
     def _undo_paste(self, pairs: list[tuple[Path, Path]], move: bool):

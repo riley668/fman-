@@ -144,6 +144,149 @@ def _inside(child: Path, parent: Path) -> bool:
         return False
 
 
+class Cancelled(Exception):
+    """Raised inside a transfer when the caller asked to stop."""
+
+
+@dataclass
+class Progress:
+    """One progress tick for a copy/move job."""
+
+    index: int          # 1-based item being worked on
+    total: int          # number of top-level items
+    path: Path          # the item (or file inside it) being copied right now
+    bytes_done: int     # across the whole job
+    bytes_total: int    # 0 when unknown
+    move: bool = False
+    finished: bool = False
+
+    @property
+    def fraction(self) -> float:
+        if self.bytes_total > 0:
+            return min(1.0, self.bytes_done / self.bytes_total)
+        return min(1.0, self.index / self.total) if self.total else 0.0
+
+
+CHUNK = 1 << 20  # 1 MiB
+
+
+def _tree_bytes(path: Path, cancel=None) -> int:
+    """Bytes under a path, cheaply (symlinks are not followed)."""
+    if path.is_symlink():
+        return 0
+    if path.is_dir():
+        total = 0
+        for root, _dirs, files in os.walk(path, onerror=lambda _e: None):
+            for name in files:
+                try:
+                    total += (Path(root) / name).lstat().st_size
+                except OSError:
+                    continue
+            if cancel is not None and cancel.is_set():
+                break
+        return total
+    try:
+        return path.lstat().st_size
+    except OSError:
+        return 0
+
+
+class _Job:
+    """Tracks bytes/items for one transfer and throttles progress callbacks."""
+
+    def __init__(self, srcs: list[Path], move: bool, on_progress, cancel) -> None:
+        self.total = len(srcs)
+        self.index = 1
+        self.move = move
+        self.on_progress = on_progress
+        self.cancel = cancel
+        self.bytes_done = 0
+        self.bytes_total = sum(_tree_bytes(src, cancel) for src in srcs)
+        self.path: Path = srcs[0] if srcs else Path(".")
+        self._last_emit = 0.0
+
+    def cancelled(self) -> bool:
+        return self.cancel is not None and self.cancel.is_set()
+
+    def item(self, path: Path, index: int) -> None:
+        self.index = index
+        self.path = path
+        self.emit(force=True)
+
+    def add(self, n: int) -> None:
+        self.bytes_done += n
+        self.emit()
+
+    def emit(self, force: bool = False) -> None:
+        if self.on_progress is None:
+            return
+        now = time.monotonic()
+        if not force and now - self._last_emit < 0.1:  # ~10 updates a second is plenty
+            return
+        self._last_emit = now
+        self.on_progress(
+            Progress(
+                index=self.index,
+                total=self.total,
+                path=self.path,
+                bytes_done=self.bytes_done,
+                bytes_total=self.bytes_total,
+                move=self.move,
+            )
+        )
+
+    def finish(self) -> None:
+        if self.on_progress is None:
+            return
+        self.on_progress(
+            Progress(
+                index=self.total,
+                total=self.total,
+                path=self.path,
+                bytes_done=self.bytes_done,
+                bytes_total=self.bytes_total or self.bytes_done,
+                move=self.move,
+                finished=True,
+            )
+        )
+
+
+def _stream_copy(src: Path, dst: Path, job: _Job) -> None:
+    with open(src, "rb") as handle_in, open(dst, "wb") as handle_out:
+        while True:
+            if job.cancelled():
+                raise Cancelled
+            chunk = handle_in.read(CHUNK)
+            if not chunk:
+                break
+            handle_out.write(chunk)
+            job.add(len(chunk))
+    shutil.copystat(src, dst, follow_symlinks=False)
+
+
+def _copy_tree(src: Path, dst: Path, job: _Job) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(src, onerror=lambda _e: None):
+        base = Path(root)
+        rel = base.relative_to(src)
+        target_root = dst if str(rel) == "." else dst / rel
+        target_root.mkdir(parents=True, exist_ok=True)
+        for name in list(dirs):
+            link = base / name
+            if link.is_symlink():
+                os.symlink(os.readlink(link), target_root / name)
+                dirs.remove(name)
+        for name in files:
+            if job.cancelled():
+                raise Cancelled
+            source = base / name
+            target = target_root / name
+            if source.is_symlink():
+                os.symlink(os.readlink(source), target)
+            else:
+                _stream_copy(source, target, job)
+
+
 def _copy_one(src: Path, dest: Path) -> Path:
     if src.is_dir() and not src.is_symlink():
         if _inside(dest, src):
@@ -164,15 +307,26 @@ def _move_one(src: Path, dest: Path) -> Path:
 
 
 def transfer(
-    srcs: list[Path], dest_dir: Path, move: bool = False
+    srcs: list[Path],
+    dest_dir: Path,
+    move: bool = False,
+    on_progress=None,
+    cancel=None,
 ) -> tuple[list[tuple[Path, Path]], list[tuple[Path, str]]]:
     """Copy or move paths into dest_dir, auto-renaming on collision.
 
-    Returns ([(source, new_path), ...], [(failed_path, error_message), ...]).
+    Reports throttled `Progress` objects through `on_progress` and stops early when
+    the `cancel` event is set (already-finished items stay). Returns
+    ([(source, new_path), ...], [(failed_path, error_message), ...]).
     """
     done: list[tuple[Path, Path]] = []
     failed: list[tuple[Path, str]] = []
-    for src in srcs:
+    job = _Job(srcs, move, on_progress, cancel)
+    for number, src in enumerate(srcs, start=1):
+        if job.cancelled():
+            failed.extend((rest, "cancelled") for rest in srcs[number - 1 :])
+            break
+        job.item(src, number)
         if not src.exists() and not src.is_symlink():
             failed.append((src, "no longer exists"))
             continue
@@ -184,13 +338,45 @@ def transfer(
             continue  # already here: moving a file into its own folder is a no-op
         try:
             target = unique_dest(dest_dir / src.name)
-            if move:
-                done.append((src, _move_one(src, target)))
+            if src.is_dir() and not src.is_symlink() and _inside(target, src):
+                raise OSError(f"cannot copy {src.name} into itself")
+            if move and _same_device(src, dest_dir):
+                os.replace(src, target)  # same filesystem: instant, no bytes to count
+                job.add(_tree_bytes(target))
+                done.append((src, target))
+            elif move:
+                # cross-device move: copy with progress, then drop the source
+                if src.is_dir() and not src.is_symlink():
+                    _copy_tree(src, target, job)
+                    shutil.rmtree(src)
+                else:
+                    _stream_copy(src, target, job)
+                    src.unlink()
+                done.append((src, target))
+            elif src.is_dir() and not src.is_symlink():
+                _copy_tree(src, target, job)
+                done.append((src, target))
+            elif src.is_symlink():
+                os.symlink(os.readlink(src), target)
+                done.append((src, target))
             else:
-                done.append((src, _copy_one(src, target)))
+                _stream_copy(src, target, job)
+                done.append((src, target))
+        except Cancelled:
+            failed.append((src, "cancelled"))
+            failed.extend((rest, "cancelled") for rest in srcs[number:])
+            break
         except OSError as exc:
             failed.append((src, exc.strerror or str(exc)))
+    job.finish()
     return done, failed
+
+
+def _same_device(a: Path, b: Path) -> bool:
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
 
 
 def delete_paths(paths: list[Path]) -> tuple[int, list[tuple[Path, str]]]:

@@ -23,7 +23,8 @@ Plug in a USB stick or a phone and it mounts itself and opens in a new tab.
 | `.` or `Ctrl+H` | show or hide dotfiles |
 | `Ctrl+C` | copy the selection (or just the cursor row) |
 | `Ctrl+X` | cut the selection |
-| `Ctrl+V` | paste into the folder you are in |
+| `Ctrl+V` | paste into this folder — opens the copy/move dialog with a live timer |
+| `Esc` (while copying) | stop after the current file |
 | `Ctrl+Shift+N` | new folder |
 | `F2` | rename |
 | `Delete` | move to the trash (asks first) |
@@ -42,6 +43,36 @@ Plug in a USB stick or a phone and it mounts itself and opens in a new tab.
 | `F5` / `r` | refresh |
 | `F1` / `?` | key cheat sheet |
 | `Ctrl+Q` | quit |
+
+## Copying and moving — the timer
+
+Every paste opens a progress dialog that runs the job on a worker thread, so the UI keeps
+responding while 1 GB goes by:
+
+```
+Copying — 1.8s  68%
+/home/lesley/Workspace/macos_finder/legacy/rust-core
+████████████████████████░░░░░░░░░░
+item 1/1   697 M / 983 M   366 M/s
+Esc stops after the current file
+```
+
+- **Timer** counts up every 250 ms, even while one huge file is copying, so a slow transfer
+  never looks frozen.
+- **Percent and bar** follow real bytes (a folder's size is summed first), falling back to
+  item counts when sizes are unknown.
+- **Speed** is the average since the dialog opened, in `M/s`.
+- **Esc** stops after the current 1 MiB chunk: finished items stay, the half-copied item is
+  left on disk rather than silently deleted, the cut clipboard keeps whatever did not move,
+  and undo still covers everything that completed.
+- On completion you get `moved 3 items into Photos in 4.2s`, and the undo entry is pushed as
+  usual.
+- Moves on the same filesystem are instant renames and report instantly; cross-device moves
+  stream with progress and then remove the source.
+- Progress callbacks are throttled to ~10 a second, so a 20,000-file copy does not flood the
+  UI thread.
+
+Screenshot: `docs/screenshots/transfer.png`.
 
 ## Theming — the "carl" palette
 
@@ -119,6 +150,7 @@ fileman/trash.py     freedesktop trash: trash_paths, restore_paths, empty_trash
 fileman/preview.py   preview pane content (text head, image headers, file facts)
 fileman/devices.py   lsblk/lsusb/gvfs parsing, udisks mounting, DeviceWatcher thread
 fileman/themes.py    the carl palette from nchat's color.conf, plus the row-colour map
+fileman/transfer.py  the copy/move progress dialog (timer, bar, speed, Esc to stop)
 fileman/dialogs.py   prompt, confirm, devices and help modal screens
 tests/smoke.py       63 headless checks driven through Textual's Pilot
 tests/devices_test.py 18 checks: parsers, watcher loop, mount/eject integration
@@ -154,7 +186,7 @@ cd /home/lesley/Workspace/macos_finder
 ln -sfn "$PWD/fman" ~/.local/bin/fman
 ```
 
-Screenshots live in `docs/screenshots/` (`main.png`, `tabs.png`, `preview.png`, `carl.png`).
+Screenshots live in `docs/screenshots/` (`main.png`, `tabs.png`, `preview.png`, `carl.png`, `transfer.png`).
 
 ## Legacy GUI app
 

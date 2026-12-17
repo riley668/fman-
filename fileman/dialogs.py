@@ -186,7 +186,7 @@ class HelpScreen(ModalScreen[None]):
         (".  ctrl+h", "show or hide dotfiles"),
         ("ctrl+c", "copy the selection (or the cursor row) to the clipboard"),
         ("ctrl+x", "cut the selection"),
-        ("ctrl+v", "paste into this folder"),
+        ("ctrl+v", "paste into this folder (timer + Esc to stop)"),
         ("ctrl+shift+n", "new folder"),
         ("f2", "rename"),
         ("delete", "move to the trash (asks first)"),

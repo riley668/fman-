@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import time
 from pathlib import Path
 
 # keep test deletions out of the real trash
@@ -25,6 +26,15 @@ def make_tree(root: Path) -> None:
     sub.mkdir()
     (sub / "inner.txt").write_text("deep\n")
     (root / "zeta.md").write_text("z\n")
+
+
+async def settle(pilot, app, seconds: float = 20.0) -> None:
+    """Wait for a copy/move dialog to close."""
+    await pilot.pause()
+    deadline = time.monotonic() + seconds
+    while type(app.screen).__name__ == "TransferScreen" and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    await pilot.pause()
 
 
 async def check(name: str, condition: bool, detail: str = "") -> None:
@@ -61,7 +71,7 @@ async def main() -> None:
             await pilot.pause()
             await check("ctrl+c fills the clipboard", app.clip == [root / "beta.txt"], str(app.clip))
             await pilot.press("ctrl+v")
-            await pilot.pause()
+            await settle(pilot, app)
             dup = root / "beta (2).txt"
             await check("ctrl+v pastes a copy", dup.exists(), str(sorted(p.name for p in root.iterdir())))
             await check("paste keeps the original", (root / "beta.txt").exists())
@@ -80,7 +90,7 @@ async def main() -> None:
             await pilot.press("enter")
             await pilot.pause()
             await pilot.press("ctrl+v")
-            await pilot.pause()
+            await settle(pilot, app)
             await check("cut + paste moves the file into the folder",
                         not dup.exists() and (root / "folder" / "beta (2).txt").exists(),
                         str(sorted(p.name for p in (root / "folder").iterdir())))
@@ -275,7 +285,7 @@ async def main() -> None:
             await pilot.press("ctrl+c")
             await pilot.pause()
             await pilot.press("ctrl+v")
-            await pilot.pause()
+            await settle(pilot, app)
             await check("copy made a duplicate", (root / "undome (2).txt").exists())
             await pilot.press("ctrl+z")
             await pilot.pause()
@@ -383,6 +393,98 @@ async def main() -> None:
             gruvbox = FileMan(root, watch_devices=False, theme="gruvbox")
             await check("--theme can pick a built-in theme", gruvbox.theme_override == "gruvbox")
 
+            # copy/move timer
+            from fileman.transfer import clock, TransferScreen
+            from fileman.fsops import Progress
+            await check("clock reads seconds under a minute", clock(7.4) == "7.4s", clock(7.4))
+            await check("clock reads minutes after that", clock(67) == "1:07", clock(67))
+
+            ticks = []
+            original_apply = TransferScreen.apply
+
+            def spy_apply(inner_self, progress):
+                ticks.append((progress.index, progress.bytes_done, progress.fraction))
+                original_apply(inner_self, progress)
+
+            TransferScreen.apply = spy_apply
+            try:
+                (root / "big.bin").write_bytes(b"z" * (6 * 1024 * 1024))
+                await pilot.press("f5")
+                await pilot.pause()
+                app._list().index = [e.name for e in app.entries].index("big.bin")
+                await pilot.press("ctrl+c")
+                await pilot.pause()
+                await pilot.press("ctrl+v")
+                await settle(pilot, app)
+            finally:
+                TransferScreen.apply = original_apply
+            await check("the paste dialog reports live progress", len(ticks) >= 2, str(ticks[:3]))
+            await check("progress carries the bytes copied",
+                        max(b for _, b, _ in ticks) > 1024 * 1024,
+                        str(max(b for _, b, _ in ticks)))
+            await check("progress ends at 100%", ticks[-1][2] == 1.0, str(ticks[-1]))
+            await check("the copy finished after the dialog closed", (root / "big (2).bin").exists())
+
+            # the dialog itself: running timer, filling bar, working Esc
+            class SlowTransfer(TransferScreen):
+                def work(self) -> None:
+                    for step in range(1, 7):
+                        time.sleep(0.15)
+                        self.app.call_from_thread(
+                            self.apply,
+                            Progress(index=step, total=6, path=Path("/tmp/some-file.bin"),
+                                     bytes_done=step * 1000, bytes_total=6000),
+                        )
+                    self.app.call_from_thread(
+                        self.finish,
+                        {"done": [], "failed": [], "elapsed": 1.0, "cancelled": True},
+                    )
+
+            app.push_screen(SlowTransfer([root / "big.bin"], root, move=True))
+            await pilot.pause()
+            dialog = app.screen
+            first = str(dialog.query_one("#transfer-title").content)
+            await asyncio.sleep(0.5)
+            second = str(dialog.query_one("#transfer-title").content)
+            await check("the dialog titles a move as a move", "Moving" in second, second)
+            await check("the timer counts up while it works", first != second, f"{first} -> {second}")
+            await check("the bar fills", "█" in str(dialog.query_one("#transfer-bar").content))
+            await check("stats show items and a speed",
+                        "item" in str(dialog.query_one("#transfer-stats").content),
+                        str(dialog.query_one("#transfer-stats").content))
+            await pilot.press("escape")
+            await pilot.pause()
+            await check("esc asks the job to stop", dialog.cancel_event.is_set() and dialog.stopping)
+            await asyncio.sleep(1.2)
+            await pilot.pause()
+            await check("the dialog closes when the worker stops",
+                        type(app.screen).__name__ != "SlowTransfer")
+
+            # cancellation in the transfer engine keeps finished items
+            from fileman.fsops import transfer as do_transfer
+            import threading
+            src_dir = root / "many"
+            src_dir.mkdir()
+            for n in range(40):
+                (src_dir / f"f{n}.txt").write_text("x" * 1000)
+            target_dir = root / "many-target"
+            target_dir.mkdir()
+            stop = threading.Event()
+            seen = []
+
+            def note(progress):
+                seen.append(progress.index)
+                if progress.index >= 3:
+                    stop.set()
+
+            done, failed = do_transfer([src_dir / f"f{n}.txt" for n in range(40)],
+                                       target_dir, move=True, on_progress=note, cancel=stop)
+            await check("progress reports one tick per item", len(seen) >= 3, str(seen[:5]))
+            await check("cancelling stops the job early", len(done) < 40, f"{len(done)} of 40")
+            await check("finished items stay", all(p.parent == target_dir for _, p in done))
+            await check("skipped items are reported as cancelled",
+                        any(error == "cancelled" for _, error in failed))
+
             # refuse to copy a folder into itself
             (root / "loop").mkdir(exist_ok=True)
             app.cwd = root / "loop"
@@ -390,7 +492,7 @@ async def main() -> None:
             app.clip = [root / "loop"]
             app.clip_mode = "copy"
             await pilot.press("ctrl+v")
-            await pilot.pause()
+            await settle(pilot, app)
             await check("cannot copy a folder into itself", not (root / "loop" / "loop").exists())
 
     print("\nall checks passed")
