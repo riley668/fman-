@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +32,9 @@ from .themes import THEME_ORDER, palette_for, register as register_themes
 from .views import FileView
 
 SORT_LABEL = {"name": "name", "size": "size", "mtime": "modified"}
+
+# Files handed to `glow --pager` instead of the desktop's default application.
+GLOW_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd", ".mdx", ".rst", ".org"}
 
 
 @dataclass
@@ -114,6 +119,7 @@ class FileMan(CommandMixin, App):
         Binding("j", "cursor_down", "Down", show=False),
         Binding("k", "cursor_up", "Up", show=False),
         Binding("right,l", "open", "Open", show=False),
+        Binding("v", "view_markdown", "View (glow)", show=False),
         Binding("left,backspace,h", "parent", "Up one level", show=False),
         Binding("home", "goto_top", "Top", show=False),
         Binding("end", "goto_bottom", "Bottom", show=False),
@@ -546,8 +552,29 @@ class FileMan(CommandMixin, App):
             self.filter_text = ""
             self.call_later(self.reload)
             return
+        if entry.path.suffix.lower() in GLOW_SUFFIXES:
+            self.view_markdown(entry.path)
+            return
         if not open_with_default(entry.path):
             self.notify_error(f"no desktop opener for {entry.name}")
+
+    def action_view_markdown(self) -> None:
+        entry = self.current_entry()
+        if entry is None or entry.is_dir:
+            return
+        self.view_markdown(entry.path)
+
+    def view_markdown(self, path: Path) -> None:
+        """Render `path` with glow through a pager, then come back to the TUI."""
+        if not shutil.which("glow"):
+            self.notify_error("glow is not installed")
+            return
+        try:
+            with self.suspend():
+                subprocess.call(["glow", "--pager", str(path)])
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.notify_error(f"glow failed: {exc}")
+        self.call_later(self.reload)
 
     def action_parent(self) -> None:
         if self.cwd.parent == self.cwd:
