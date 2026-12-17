@@ -11,7 +11,7 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, ListItem, ListView, Static
+from textual.widgets import Footer, Static
 
 from .commands import CommandMixin
 from .devices import (
@@ -27,6 +27,7 @@ from .dialogs import DevicesScreen
 from .fsops import Entry, human_size, list_dir, open_with_default
 from .preview import preview as preview_text
 from .themes import THEME_ORDER, palette_for, register as register_themes
+from .views import FileView
 
 SORT_LABEL = {"name": "name", "size": "size", "mtime": "modified"}
 
@@ -98,17 +99,6 @@ class FileMan(CommandMixin, App):
     }
     #body.with-preview #preview {
         display: block;
-    }
-    #files > ListItem {
-        height: 1;
-    }
-    #files > ListItem.sel {
-        background: $primary 22%;
-    }
-    #files > ListItem.-highlight {
-        background: $accent;
-        color: $text;
-        text-style: bold;
     }
     #status {
         height: 1;
@@ -228,7 +218,7 @@ class FileMan(CommandMixin, App):
             yield Static("", id="tabs")
             yield Static("", id="pathbar")
             with Horizontal(id="body"):
-                yield ListView(id="files")
+                yield FileView(self.row_for_index, id="files")
                 yield Static("", id="preview")
             yield Static("", id="status")
             yield Footer()
@@ -236,7 +226,7 @@ class FileMan(CommandMixin, App):
     def on_mount(self) -> None:
         register_themes(self)
         self.theme = self.theme_override or load_theme() or "carl"
-        self.query_one("#files", ListView).focus()
+        self.query_one("#files", FileView).focus()
         self.call_later(self.reload)
         if self.watch_devices:
             self.start_watching()
@@ -352,32 +342,34 @@ class FileMan(CommandMixin, App):
             focus = current.name if current else ""
         entries = self.visible_entries()
         self.entries = entries
-        lv = self.query_one("#files", ListView)
+        view = self._list()
         self._row_width = self.size.width
         found = next((i for i, e in enumerate(entries) if e.name == focus), None) if focus else None
         if found is not None:
             index = found
         elif focus:
-            index = min(getattr(lv, "index", 0) or 0, max(len(entries) - 1, 0))
+            index = min(view.index or 0, max(len(entries) - 1, 0))
         else:
             index = 0
         self.tab.cursor_name = entries[index].name if entries else ""
-        index = max(0, min(index, len(entries) - 1))
-        await lv.clear()
-        if entries:
-            width = self.size.width
-            await lv.extend(
-                [
-                    ListItem(Static(self.row_text(entry, width), markup=False),
-                             classes="sel" if entry.path in self.selection else "")
-                    for entry in entries
-                ]
-            )
-            lv.index = index
-        else:
-            lv.index = None
+        view.set_rows(len(entries), index)
+        self.sync_selection_view()
         self.update_chrome()
         self.update_preview()
+
+    def row_for_index(self, index: int) -> Text:
+        """Build one list row on demand (called by the view for visible rows only)."""
+        try:
+            entry = self.entries[index]
+        except IndexError:
+            return Text("")
+        return self.row_text(entry)
+
+    def sync_selection_view(self) -> None:
+        view = self._list()
+        view.set_selected(
+            i for i, entry in enumerate(self.entries) if entry.path in self.selection
+        )
 
     def row_text(self, entry: Entry, width: int = 0) -> Text:
         rows = palette_for(self.theme)
@@ -456,7 +448,7 @@ class FileMan(CommandMixin, App):
             if not entry.is_dir:
                 text.append(f"  ·  {human_size(entry.size)}")
             text.append(f"  ·  modified {entry.mtime_str}")
-            index = (self.query_one("#files", ListView).index or 0) + 1
+            index = (self._list().index or 0) + 1
             text.append(f"   [{index}/{len(self.entries)}]", style="dim")
         status.update(text)
 
@@ -466,7 +458,7 @@ class FileMan(CommandMixin, App):
         if not self.entries:
             return None
         try:
-            index = self.query_one("#files", ListView).index
+            index = self._list().index
         except Exception:
             return None
         if index is None or not (0 <= index < len(self.entries)):
@@ -480,15 +472,21 @@ class FileMan(CommandMixin, App):
         entry = self.current_entry()
         return [entry.path] if entry else []
 
-    def _list(self) -> ListView:
-        return self.query_one("#files", ListView)
+    def _list(self) -> FileView:
+        return self.query_one("#files", FileView)
 
-    def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
+    def on_file_view_cursor_moved(self, event: FileView.CursorMoved) -> None:
         entry = self.current_entry()
         if entry is not None:
             self.tab.cursor_name = entry.name
         self.update_status()
         self.update_preview()
+
+    def on_file_view_activated(self, event: FileView.Activated) -> None:
+        self.action_open()
+
+    def on_file_view_toggled(self, event: FileView.Toggled) -> None:
+        self.action_toggle_select()
 
     def action_toggle_preview(self) -> None:
         self.show_preview = not self.show_preview
@@ -511,25 +509,6 @@ class FileMan(CommandMixin, App):
             pass
         pane.update(preview_text(entry.path, width))
 
-    def on_list_view_selected(self, event: ListView.Selected) -> None:
-        self.action_open()
-
-    def on_click(self, event: events.Click) -> None:
-        """Ctrl+click selects a row, double-click opens it -- like a GUI."""
-        row = _ancestor_item(event.widget)
-        if row is None:
-            return
-        lv = self._list()
-        try:
-            index = lv.children.index(row)
-        except ValueError:
-            return
-        if event.ctrl:
-            lv.index = index
-            self.action_toggle_select()
-        elif event.chain == 2:
-            lv.index = index
-            self.action_open()
 
     def notify_ok(self, message: str) -> None:
         self.notify(message, timeout=3)
@@ -546,22 +525,16 @@ class FileMan(CommandMixin, App):
         self._list().action_cursor_up()
 
     def action_goto_top(self) -> None:
-        if self.entries:
-            self._list().index = 0
+        self._list().action_goto_top()
 
     def action_goto_bottom(self) -> None:
-        if self.entries:
-            self._list().index = len(self.entries) - 1
+        self._list().action_goto_bottom()
 
     def action_page_up(self) -> None:
-        lv = self._list()
-        if lv.index is not None:
-            lv.index = max(0, lv.index - max(1, self.size.height - 5))
+        self._list().action_page_up()
 
     def action_page_down(self) -> None:
-        lv = self._list()
-        if lv.index is not None:
-            lv.index = min(len(self.entries) - 1, lv.index + max(1, self.size.height - 5))
+        self._list().action_page_down()
 
     def action_open(self) -> None:
         entry = self.current_entry()
@@ -594,24 +567,18 @@ class FileMan(CommandMixin, App):
             self.selection.discard(entry.path)
         else:
             self.selection.add(entry.path)
-        lv = self._list()
-        index = lv.index or 0
-        if 0 <= index < len(lv.children):
-            row = lv.children[index]
-            row.set_class(entry.path in self.selection, "sel")
-        lv.action_cursor_down()
+        self.sync_selection_view()
+        self._list().action_cursor_down()
         self.update_chrome()
 
     def action_select_all(self) -> None:
         self.selection = {entry.path for entry in self.entries}
-        for row in self._list().children:
-            row.add_class("sel")
+        self.sync_selection_view()
         self.update_chrome()
 
     def action_clear_selection(self) -> None:
         self.selection.clear()
-        for row in self._list().children:
-            row.remove_class("sel")
+        self.sync_selection_view()
         self.update_chrome()
 
     def action_toggle_hidden(self) -> None:
@@ -638,7 +605,7 @@ class FileMan(CommandMixin, App):
         self.theme = order[(order.index(current) + 1) % len(order)]
         save_theme(self.theme)
         self.notify_ok(f"theme: {self.theme}")
-        self.call_later(self.reload)
+        self.call_later(self.reload)  # row colours come from the palette
 
     # --------------------------------------------------------------------- undo
 
@@ -722,15 +689,6 @@ def pretty_path(path: Path) -> str:
         return "~" if str(rel) == "." else f"~/{rel}"
     except ValueError:
         return str(path)
-
-
-def _ancestor_item(widget) -> ListItem | None:
-    node = widget
-    while node is not None:
-        if isinstance(node, ListItem):
-            return node
-        node = getattr(node, "parent", None)
-    return None
 
 
 def config_path() -> Path:

@@ -9,3 +9,6 @@ legacy/node_modules/
 legacy/src-tauri/target/
 legacy/rust-core/target/
 legacy/dist/
+
+# generated screenshots keep only the pngs
+docs/screenshots/*.svg

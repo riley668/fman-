@@ -175,16 +175,17 @@ async def main() -> None:
             await pilot.pause()
             await check("saying no keeps the file", (root / "alpha.txt").exists())
 
-            # mouse: double-click opens, ctrl+click selects
+            # mouse: double-click opens, ctrl+click selects, wheel scrolls
             lv = app._list()
-            row = lv.children[[e.name for e in app.entries].index("folder")]
-            await pilot.double_click(row, offset=(4, 0))
+            target = [e.name for e in app.entries].index("folder")
+            await pilot.double_click(lv, offset=(4, target - lv.top_row))
             await pilot.pause()
             await check("double-click opens a folder", app.cwd == root / "folder")
             await pilot.press("backspace")
             await pilot.pause()
-            row = app._list().children[[e.name for e in app.entries].index("alpha.txt")]
-            await pilot.click(row, offset=(4, 0), control=True)
+            lv = app._list()
+            target = [e.name for e in app.entries].index("alpha.txt")
+            await pilot.click(lv, offset=(4, target - lv.top_row), control=True)
             await pilot.pause()
             await check("ctrl+click selects a row", root / "alpha.txt" in app.selection, str(app.selection))
             await pilot.press("escape")

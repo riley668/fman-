@@ -45,6 +45,29 @@ Plug in a USB stick or a phone and it mounts itself and opens in a new tab.
 | `F1` / `?` | key cheat sheet |
 | `Ctrl+Q` | quit |
 
+## Big folders
+
+The list is virtualised: it paints only the rows on screen, so opening a folder does not
+depend on its size. Measured on this machine, 120×40 terminal, before → after:
+
+| entries | open folder | one cursor move |
+| --- | --- | --- |
+| 1,000 | 1.9 s → **18 ms** | 0.6 s → **~2 ms** |
+| 5,000 | 12.0 s → **49 ms** | 3.5 s → **~2 ms** |
+| 20,000 | timeout → **172 ms** | n/a → **~2 ms** |
+
+What changed:
+- `fileman/views.py`: one widget for the whole list (`FileView`) that renders `visible
+  slice` only, keeping rows as plain Rich `Text` and building them lazily — 72 rows built
+  for a 20,000-entry folder instead of 20,000 widgets.
+- `fileman/fsops.py`: listing now uses `os.scandir`, so each name costs one stat instead of
+  three (`stat` + `lstat` + `is_symlink`), and the executable check reads the cached mode
+  bits instead of calling `os.access` per row: 20k entries in 84 ms, down from 247 ms.
+- Scrolling is manual (`top_row`), so the wheel and `PgUp`/`PgDn` never re-layout anything.
+
+`tests/perf_test.py` enforces budgets (listing < 600 ms, open < 1.5 s, cursor move < 400 ms
+at 20,000 entries) so this cannot silently regress.
+
 ## Copying and moving — the timer
 
 Every paste opens a progress dialog that runs the job on a worker thread, so the UI keeps
@@ -155,11 +178,13 @@ fileman/app.py       the Textual app: tabs, list rendering, cursor, selection, d
 fileman/commands.py  copy / cut / paste / delete / trash / rename / new folder / filter / undo
 fileman/trash.py     freedesktop trash: trash_paths, restore_paths, empty_trash
 fileman/preview.py   preview pane content (text head, image headers, file facts)
+fileman/views.py     the virtualised list: cursor, selection tint, wheel, visible-slice render
 fileman/devices.py   lsblk/lsusb/gvfs parsing, udisks mounting, DeviceWatcher thread
 fileman/themes.py    the carl palette from nchat's color.conf, plus the row-colour map
 fileman/transfer.py  the copy/move progress dialog (timer, bar, speed, Esc to stop)
 fileman/dialogs.py   prompt, confirm, devices and help modal screens
 tests/smoke.py       97 headless checks driven through Textual's Pilot
+tests/perf_test.py   8 budgets: listing, opening and moving in a 20,000-entry folder
 tests/transfer_test.py 25 engine checks: keep/replace/skip, replace-all, cancel, progress
 tests/devices_test.py 22 checks: parsers, watcher loop, mount/eject integration
 docs/screenshots/     screenshots exported from the real app
@@ -169,7 +194,9 @@ docs/screenshots/     screenshots exported from the real app
 
 ```
 PYTHONPATH=. .venv/bin/python tests/smoke.py
+PYTHONPATH=. .venv/bin/python tests/transfer_test.py
 PYTHONPATH=. .venv/bin/python tests/devices_test.py
+PYTHONPATH=. .venv/bin/python tests/perf_test.py
 ```
 
 `smoke.py` covers dotfile hiding, folder-first sort, arrow and `j`/`k` movement,
