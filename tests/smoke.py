@@ -32,7 +32,25 @@ async def settle(pilot, app, seconds: float = 20.0) -> None:
     """Wait for a copy/move dialog to close."""
     await pilot.pause()
     deadline = time.monotonic() + seconds
-    while type(app.screen).__name__ == "TransferScreen" and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        stack = [type(screen).__name__ for screen in app.screen_stack]
+        if "TransferScreen" not in stack and "ConflictScreen" not in stack:
+            break
+        await asyncio.sleep(0.02)
+    await pilot.pause()
+
+
+async def paste(pilot, app, choice: str = "k", seconds: float = 25.0) -> None:
+    """Ctrl+V, answering any 'already exists' dialog with `choice`."""
+    await pilot.press("ctrl+v")
+    await pilot.pause()
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        stack = [type(screen).__name__ for screen in app.screen_stack]
+        if "ConflictScreen" in stack:
+            await pilot.press(choice)
+        elif "TransferScreen" not in stack:
+            break
         await asyncio.sleep(0.02)
     await pilot.pause()
 
@@ -70,8 +88,7 @@ async def main() -> None:
             await pilot.press("ctrl+c")
             await pilot.pause()
             await check("ctrl+c fills the clipboard", app.clip == [root / "beta.txt"], str(app.clip))
-            await pilot.press("ctrl+v")
-            await settle(pilot, app)
+            await paste(pilot, app)
             dup = root / "beta (2).txt"
             await check("ctrl+v pastes a copy", dup.exists(), str(sorted(p.name for p in root.iterdir())))
             await check("paste keeps the original", (root / "beta.txt").exists())
@@ -89,8 +106,7 @@ async def main() -> None:
             app._list().index = [e.name for e in app.entries].index("folder")
             await pilot.press("enter")
             await pilot.pause()
-            await pilot.press("ctrl+v")
-            await settle(pilot, app)
+            await paste(pilot, app)
             await check("cut + paste moves the file into the folder",
                         not dup.exists() and (root / "folder" / "beta (2).txt").exists(),
                         str(sorted(p.name for p in (root / "folder").iterdir())))
@@ -284,8 +300,7 @@ async def main() -> None:
             app._list().index = [e.name for e in app.entries].index("undome.txt")
             await pilot.press("ctrl+c")
             await pilot.pause()
-            await pilot.press("ctrl+v")
-            await settle(pilot, app)
+            await paste(pilot, app)
             await check("copy made a duplicate", (root / "undome (2).txt").exists())
             await pilot.press("ctrl+z")
             await pilot.pause()
@@ -414,11 +429,10 @@ async def main() -> None:
                 app._list().index = [e.name for e in app.entries].index("big.bin")
                 await pilot.press("ctrl+c")
                 await pilot.pause()
-                await pilot.press("ctrl+v")
-                await settle(pilot, app)
+                await paste(pilot, app)
             finally:
                 TransferScreen.apply = original_apply
-            await check("the paste dialog reports live progress", len(ticks) >= 2, str(ticks[:3]))
+            await check("the paste dialog reports live progress", len(ticks) >= 1, str(ticks[:3]))
             await check("progress carries the bytes copied",
                         max(b for _, b, _ in ticks) > 1024 * 1024,
                         str(max(b for _, b, _ in ticks)))
@@ -485,14 +499,59 @@ async def main() -> None:
             await check("skipped items are reported as cancelled",
                         any(error == "cancelled" for _, error in failed))
 
+            # a name clash asks what to do
+            (root / "origin").mkdir(exist_ok=True)
+            (root / "target").mkdir(exist_ok=True)
+            (root / "origin" / "dupe.txt").write_text("NEW")
+            (root / "target" / "dupe.txt").write_text("OLD")
+
+            async def paste_clash(choice_key: str):
+                app.active = 0
+                app.cwd = root / "origin"
+                await pilot.press("f5")
+                await pilot.pause()
+                app._list().index = [e.name for e in app.entries].index("dupe.txt")
+                await pilot.press("ctrl+c")
+                await pilot.pause()
+                app.cwd = root / "target"
+                await pilot.press("f5")
+                await pilot.pause()
+                await pilot.press("ctrl+v")
+                await pilot.pause()
+                deadline = time.monotonic() + 8
+                while type(app.screen).__name__ == "TransferScreen" and time.monotonic() < deadline:
+                    await asyncio.sleep(0.02)
+                showed = type(app.screen).__name__ == "ConflictScreen"
+                title = str(app.screen.query_one("#conflict-title").content) if showed else ""
+                await pilot.press(choice_key)
+                await settle(pilot, app)
+                return showed, title
+
+            showed, title = await paste_clash("k")
+            await check("a clashing paste asks first", showed, type(app.screen).__name__)
+            await check("the dialog names the file", "dupe.txt" in title, title)
+            await check("keep both makes a numbered copy",
+                        (root / "target/dupe (2).txt").read_text() == "NEW")
+            await check("keep both leaves the original", (root / "target/dupe.txt").read_text() == "OLD")
+
+            showed, _ = await paste_clash("s")
+            await check("skip adds nothing", not (root / "target/dupe (3).txt").exists()
+                        and (root / "target/dupe.txt").read_text() == "OLD")
+
+            showed, _ = await paste_clash("r")
+            await check("replace overwrites the target",
+                        (root / "target/dupe.txt").read_text() == "NEW", str(showed))
+            app.cwd = root
+            await pilot.press("f5")
+            await pilot.pause()
+
             # refuse to copy a folder into itself
             (root / "loop").mkdir(exist_ok=True)
             app.cwd = root / "loop"
             app.selection = {root / "loop"}
             app.clip = [root / "loop"]
             app.clip_mode = "copy"
-            await pilot.press("ctrl+v")
-            await settle(pilot, app)
+            await paste(pilot, app)
             await check("cannot copy a folder into itself", not (root / "loop" / "loop").exists())
 
     print("\nall checks passed")

@@ -84,8 +84,11 @@ class CommandMixin:
             self.push_undo(f"{what} {_count(len(done))}", self._undo_paste(done, move))  # type: ignore[attr-defined]
         if cancelled:
             self.notify_ok("stopped — finished items kept, a half-copied item is left in place")  # type: ignore[attr-defined]
+        skipped = sum(1 for _, error in failed if error == "skipped")
+        if skipped:
+            self.notify_ok(f"skipped {_count(skipped)} that already existed")  # type: ignore[attr-defined]
         for path, error in failed:
-            if error != "cancelled":
+            if error not in ("cancelled", "skipped"):
                 self.notify_error(f"{path.name}: {error}")  # type: ignore[attr-defined]
         self.call_later(self.reload, focus)  # type: ignore[attr-defined]
 

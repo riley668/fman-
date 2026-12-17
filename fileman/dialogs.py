@@ -187,6 +187,7 @@ class HelpScreen(ModalScreen[None]):
         ("ctrl+c", "copy the selection (or the cursor row) to the clipboard"),
         ("ctrl+x", "cut the selection"),
         ("ctrl+v", "paste into this folder (timer + Esc to stop)"),
+        ("clash dialog", "k keep both · r replace · s skip · Esc cancel the job"),
         ("ctrl+shift+n", "new folder"),
         ("f2", "rename"),
         ("delete", "move to the trash (asks first)"),
@@ -309,3 +310,87 @@ class DevicesScreen(ModalScreen[tuple[str, "Device"] | None]):
 
 if TYPE_CHECKING:  # pragma: no cover
     from .devices import Device
+
+
+class ConflictScreen(ModalScreen[str]):
+    """A name already exists in the target folder. Returns keep/replace/skip/cancel.
+
+    `keep-all`, `replace-all` and `skip-all` are returned when you ask for the answer to
+    apply to everything left in the job.
+    """
+
+    BINDINGS = [
+        Binding("k", "keep", "Keep both", show=False),
+        Binding("r", "replace", "Replace", show=False),
+        Binding("s", "skip", "Skip", show=False),
+        Binding("escape", "cancel", "Cancel job"),
+    ]
+
+    CSS = """
+    ConflictScreen {
+        align: center middle;
+    }
+    #conflict-box {
+        width: 76;
+        max-width: 95%;
+        height: auto;
+        border: thick $warning;
+        background: $surface;
+        padding: 1 2;
+    }
+    #conflict-title {
+        width: 100%;
+        text-style: bold;
+    }
+    #conflict-what {
+        width: 100%;
+        color: $text-muted;
+        height: auto;
+    }
+    #conflict-buttons {
+        height: auto;
+        align-horizontal: right;
+        margin-top: 1;
+    }
+    #conflict-buttons Button {
+        margin-left: 1;
+        min-width: 12;
+    }
+    """
+
+    def __init__(self, name: str, existing_hint: str = "", incoming_hint: str = "") -> None:
+        super().__init__()
+        self.file_name = name
+        self.existing_hint = existing_hint
+        self.incoming_hint = incoming_hint
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="conflict-box"):
+            yield Static(f"{self.file_name} already exists here", id="conflict-title")
+            yield Static(
+                f"existing: {self.existing_hint}\nthis copy: {self.incoming_hint}",
+                id="conflict-what", markup=False,
+            )
+            with Horizontal(id="conflict-buttons"):
+                yield Button("Keep both", id="keep")
+                yield Button("Replace", id="replace")
+                yield Button("Skip", id="skip")
+                yield Button("Cancel job", id="cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#keep", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id or "skip")
+
+    def action_keep(self) -> None:
+        self.dismiss("keep")
+
+    def action_replace(self) -> None:
+        self.dismiss("replace")
+
+    def action_skip(self) -> None:
+        self.dismiss("skip")
+
+    def action_cancel(self) -> None:
+        self.dismiss("cancel")

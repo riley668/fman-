@@ -13,6 +13,7 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from .dialogs import ConflictScreen
 from .fsops import Progress, human_size, transfer
 
 BAR_CELLS = 34
@@ -116,7 +117,42 @@ class TransferScreen(ModalScreen[dict]):
             move=self.move,
             on_progress=lambda progress: self.app.call_from_thread(self.apply, progress),
             cancel=self.cancel_event,
+            on_conflict=self.ask_conflict,
         )
+        self.app.call_from_thread(
+            self.finish,
+            {
+                "done": done,
+                "failed": failed,
+                "elapsed": time.monotonic() - self.started,
+                "cancelled": self.cancel_event.is_set(),
+            },
+        )
+
+    def ask_conflict(self, src: Path, target: Path) -> str:
+        """Runs on the worker thread: show the dialog and block until it is answered."""
+        answer: list[str] = []
+        answered = threading.Event()
+
+        def show() -> None:
+            existing = _facts(target)
+            incoming = _facts(src)
+            self.app.push_screen(
+                ConflictScreen(target.name, existing, incoming),
+                lambda result: (answer.append(result or "skip"), answered.set()),
+            )
+
+        self.app.call_from_thread(show)
+        # wait for the answer, but never block forever if the app is going away
+        while not answered.wait(0.2):
+            if not self.is_attached:
+                return "skip"
+            if self.cancel_event.is_set():
+                return "skip"
+        choice = answer[0] if answer else "skip"
+        if choice == "cancel":
+            self.cancel_event.set()
+        return choice
         self.app.call_from_thread(
             self.finish, {"done": done, "failed": failed,
                           "elapsed": time.monotonic() - self.started,
@@ -173,6 +209,15 @@ class TransferScreen(ModalScreen[dict]):
     def finish(self, result: dict) -> None:
         if self.is_attached:
             self.dismiss(result)
+
+
+def _facts(path: Path) -> str:
+    try:
+        stats = path.stat()
+    except OSError:
+        return "unreadable"
+    kind = "folder" if path.is_dir() else human_size(stats.st_size)
+    return f"{kind}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(stats.st_mtime))}"
 
 
 def _short(path: Path, limit: int = 62) -> str:

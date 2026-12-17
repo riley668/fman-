@@ -24,6 +24,7 @@ Plug in a USB stick or a phone and it mounts itself and opens in a new tab.
 | `Ctrl+C` | copy the selection (or just the cursor row) |
 | `Ctrl+X` | cut the selection |
 | `Ctrl+V` | paste into this folder — opens the copy/move dialog with a live timer |
+| name clash | dialog: `k` keep both · `r` replace · `s` skip · `Esc` cancel the job |
 | `Esc` (while copying) | stop after the current file |
 | `Ctrl+Shift+N` | new folder |
 | `F2` | rename |
@@ -132,8 +133,14 @@ for carl themes, the stock Textual colours for everything else.
   first 200 lines of text, or PNG/JPEG/GIF/WebP pixel dimensions read from the header.
   No dependencies, no image decoding.
 - Folders sort first, then the chosen sort; names are case-insensitive.
-- Pasting never silently overwrites: a clash becomes `report (2).txt`, and an existing
-  `report (2).txt` becomes `report (3).txt` rather than nesting.
+- **Name clashes ask instead of guessing.** Copying a file into a folder that already has
+  that name opens a small dialog showing the existing and incoming size/mtime, with
+  `Keep both` (→ `report (2).txt`, then `report (3).txt`, never `report (2) (2).txt`),
+  `Replace` (deletes the old target, then copies; a folder is replaced whole),
+  `Skip`, and `Cancel job`. Keys: `k` / `r` / `s` / `Esc`. Add `all` by holding no key —
+  the dialog reappears per item, deliberately.
+- Replacing never destroys the source: copying `photo.jpg` into its own folder and choosing
+  Replace falls back to Keep both, so the file you started from always survives.
 - Cut + paste inside the same folder is a no-op; the clipboard clears once the files
   really move. Copying a folder into its own subtree is refused.
 - `Ctrl+C` also puts `file://` URIs on the desktop clipboard (via `wl-copy`, `xclip` or
@@ -152,7 +159,8 @@ fileman/devices.py   lsblk/lsusb/gvfs parsing, udisks mounting, DeviceWatcher th
 fileman/themes.py    the carl palette from nchat's color.conf, plus the row-colour map
 fileman/transfer.py  the copy/move progress dialog (timer, bar, speed, Esc to stop)
 fileman/dialogs.py   prompt, confirm, devices and help modal screens
-tests/smoke.py       91 headless checks driven through Textual's Pilot
+tests/smoke.py       97 headless checks driven through Textual's Pilot
+tests/transfer_test.py 25 engine checks: keep/replace/skip, replace-all, cancel, progress
 tests/devices_test.py 22 checks: parsers, watcher loop, mount/eject integration
 docs/screenshots/     screenshots exported from the real app
 ```

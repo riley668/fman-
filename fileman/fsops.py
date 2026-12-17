@@ -312,16 +312,20 @@ def transfer(
     move: bool = False,
     on_progress=None,
     cancel=None,
+    on_conflict=None,
 ) -> tuple[list[tuple[Path, Path]], list[tuple[Path, str]]]:
     """Copy or move paths into dest_dir, auto-renaming on collision.
 
     Reports throttled `Progress` objects through `on_progress` and stops early when
-    the `cancel` event is set (already-finished items stay). Returns
+    the `cancel` event is set (already-finished items stay). When a name already exists,
+    `on_conflict(source, target)` is asked and returns one of keep / replace / skip /
+    keep-all / replace-all / skip-all / cancel. Returns
     ([(source, new_path), ...], [(failed_path, error_message), ...]).
     """
     done: list[tuple[Path, Path]] = []
     failed: list[tuple[Path, str]] = []
     job = _Job(srcs, move, on_progress, cancel)
+    blanket: str | None = None
     for number, src in enumerate(srcs, start=1):
         if job.cancelled():
             failed.extend((rest, "cancelled") for rest in srcs[number - 1 :])
@@ -337,7 +341,29 @@ def transfer(
         if move and same_place:
             continue  # already here: moving a file into its own folder is a no-op
         try:
-            target = unique_dest(dest_dir / src.name)
+            wanted = dest_dir / src.name
+            clash = wanted.exists() or wanted.is_symlink()
+            choice = "keep"
+            if clash and on_conflict is not None:
+                if blanket is None:
+                    choice = on_conflict(src, wanted) or "keep"
+                    if choice in ("keep-all", "replace-all", "skip-all"):
+                        blanket = choice.rsplit("-", 1)[0]
+                        choice = blanket
+                else:
+                    choice = blanket
+            if choice == "cancel":
+                failed.extend((rest, "cancelled") for rest in srcs[number - 1 :])
+                break
+            if choice == "skip":
+                failed.append((src, "skipped"))
+                continue
+            if choice == "replace":
+                if _same_path(src, wanted):
+                    choice = "keep"  # never delete the source by replacing itself
+                else:
+                    _remove_existing(wanted)
+            target = wanted if choice == "replace" else unique_dest(wanted)
             if src.is_dir() and not src.is_symlink() and _inside(target, src):
                 raise OSError(f"cannot copy {src.name} into itself")
             if move and _same_device(src, dest_dir):
@@ -370,6 +396,21 @@ def transfer(
             failed.append((src, exc.strerror or str(exc)))
     job.finish()
     return done, failed
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
+def _remove_existing(path: Path) -> None:
+    """Clear the way for a replace, without following symlinks."""
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+    else:
+        shutil.rmtree(path)
 
 
 def _same_device(a: Path, b: Path) -> bool:
