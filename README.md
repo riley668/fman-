@@ -152,9 +152,9 @@ fileman/devices.py   lsblk/lsusb/gvfs parsing, udisks mounting, DeviceWatcher th
 fileman/themes.py    the carl palette from nchat's color.conf, plus the row-colour map
 fileman/transfer.py  the copy/move progress dialog (timer, bar, speed, Esc to stop)
 fileman/dialogs.py   prompt, confirm, devices and help modal screens
-tests/smoke.py       63 headless checks driven through Textual's Pilot
-tests/devices_test.py 18 checks: parsers, watcher loop, mount/eject integration
-shots/               screenshots exported from the real app
+tests/smoke.py       91 headless checks driven through Textual's Pilot
+tests/devices_test.py 22 checks: parsers, watcher loop, mount/eject integration
+docs/screenshots/     screenshots exported from the real app
 ```
 
 ## Running the tests
