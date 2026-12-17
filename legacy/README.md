@@ -5,7 +5,7 @@ A macOS Finder–inspired file manager for Linux, built with **Tauri 2**, **Reac
 navigation sidebar on the **right** edge of the window, which is the one deliberate departure from
 Finder's familiar layout.
 
----
+
 
 ## Architecture
 
@@ -82,8 +82,9 @@ npm run build        # tsc --noEmit + vite build
 ```
 
 > **Verified on this machine:** the app was built with Tauri 2.13 + WebKitGTK 2.54, installed to
-> `~/.local/bin/finder-linux` with a `.desktop` entry, and launched on Wayland. The Rust core and the
-> UI were additionally exercised through the dev bridge against the live filesystem.
+> `~/.local/bin/finder-linux` with a `.desktop` entry, launched on Wayland and screenshotted
+> (`docs/screenshots/installed-app.png`). The Rust core and the UI were additionally exercised through
+> the dev bridge against the live filesystem.
 
 ## Features
 
