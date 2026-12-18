@@ -70,6 +70,55 @@ CARL_CLEAR = Theme(
     dark=True,
 )
 
+# ---------------------------------------------------------------- osaka jade
+# The jade theme Omarchy shipped before Jade Horse, taken from its colors.toml
+# (https://github.com/omacom/omarchy-osaka-jade-theme). Slot mapping follows the carl
+# themes: parchment text, sage for links and glyphs, bright parchment for folders.
+OJ = {
+    "bg": "#111c18",
+    "darker_bg": "#090f0d",
+    "lighter_bg": "#23372b",
+    "fg": "#c1c497",
+    "dark_fg": "#81b8a8",
+    "light_fg": "#d6d5bc",
+    "bright_fg": "#f7e8b2",
+    "accent": "#509475",
+    "selection": "#32473b",
+    "muted": "#53685b",
+    "red": "#ff5345",
+    "green": "#549e6a",
+    "bright_green": "#63b07a",
+    "yellow": "#e5c736",
+    "cyan": "#2dd5b7",
+    "magenta": "#d2689c",
+}
+
+OSAKA_JADE = Theme(
+    name="osaka-jade",
+    primary=OJ["fg"],
+    secondary=OJ["dark_fg"],
+    accent="#2b5745",  # the #509475 jade, darkened so parchment text sits on the cursor
+    success=OJ["green"],
+    warning=OJ["yellow"],
+    error=OJ["red"],
+    foreground=OJ["fg"],
+    background=OJ["darker_bg"],  # the CSS paints the screen with $surface, not $background
+    surface=OJ["bg"],
+    panel="#1b2b25",  # between the page and Omarchy's lighter_background
+    boost=OJ["selection"],
+    dark=True,
+)
+
+OSAKA_JADE_ROWS = {
+    "dir": f"bold {OJ['bright_fg']}",
+    "exec": OJ["bright_green"],
+    "link": OJ["dark_fg"],
+    "size": "#697a67",  # muted jade, lifted off the page so sizes stay legible
+    "mtime": OJ["muted"],
+    "marker": OJ["yellow"],
+    "glyph": OJ["dark_fg"],
+}
+
 # ------------------------------------------------------------------- row palette
 
 CARL_ROWS = {
@@ -105,11 +154,16 @@ CARL_CLEAR_ROWS = {
     "glyph": C["charcoal"],
 }
 
-PALETTES = {"carl": CARL_ROWS, "carl-clear": CARL_CLEAR_ROWS}
+PALETTES = {
+    "carl": CARL_ROWS,
+    "carl-clear": CARL_CLEAR_ROWS,
+    "osaka-jade": OSAKA_JADE_ROWS,
+}
 
 THEME_ORDER = [
     "carl",
     "carl-clear",
+    "osaka-jade",
     "textual-dark",
     "gruvbox",
     "tokyo-night",
@@ -130,3 +184,4 @@ def register(app) -> None:
     """Teach an app about the carl themes."""
     app.register_theme(CARL)
     app.register_theme(CARL_CLEAR)
+    app.register_theme(OSAKA_JADE)

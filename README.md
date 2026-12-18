@@ -119,17 +119,21 @@ theme is built straight from `~/.config/nchat/color.conf` (its keys are taken ve
 nchat leaves every background empty and marks selections with `reverse`, so fman supplies
 matching backgrounds: `#1a1a17` page, `#1f201c` surface, `#24251f` panels, `#2e2e2e` bars.
 
-Two variants ship:
+Three palettes ship:
 
 - `carl` — solid warm near-black backgrounds (default).
-- `carl-clear` — same palette with **transparent** background, so your wallpaper shows
-  through, like nchat itself.
+- `carl-clear` — same palette with **transparent** background and charcoal entries and
+  bars, so your wallpaper shows through, like nchat itself.
+- `osaka-jade` — the jade theme Omarchy shipped before Jade Horse, taken from
+  [its `colors.toml`](https://github.com/omacom/omarchy-osaka-jade-theme): `#111c18`
+  deep green-black page, parchment `#c1c497` text, bright parchment `#f7e8b2` folders,
+  jade `#32473B` selection tint and cursor bar.
 
-`F4` cycles `carl → carl-clear → textual-dark → gruvbox → tokyo-night → nord →
-catppuccin-mocha → rose-pine → textual-light → catppuccin-latte` and back. The choice is
+`F4` cycles `carl → carl-clear → osaka-jade → textual-dark → gruvbox → tokyo-night → nord
+→ catppuccin-mocha → rose-pine → textual-light → catppuccin-latte` and back. The choice is
 written to `~/.config/fman/theme` and restored next launch. `fman -t gruvbox`, or
-`--theme=nord`, starts in a given theme. Row colours follow the theme: the carl palette
-for carl themes, the stock Textual colours for everything else.
+`--theme=nord`, starts in a given theme. Row colours follow the theme: the carl and jade
+palettes for those themes, the stock Textual colours for everything else.
 
 ## Behaviour worth knowing
 

@@ -473,6 +473,31 @@ async def main() -> None:
                 await pilot.press("f4")
                 await pilot.pause()
             await check("cycling wraps back to carl", app.theme == "carl", str(app.theme))
+            jade = app.get_theme("osaka-jade")
+            jade_rows = themes.palette_for("osaka-jade")
+            await check("osaka-jade is registered with its own page colour",
+                        "osaka-jade" in app.available_themes
+                        and str(jade.surface).lower() == "#111c18", str(jade.surface))
+            await check("osaka-jade rows come from the omarchy palette",
+                        jade_rows["dir"] == "bold #f7e8b2" and jade_rows["exec"] == "#63b07a"
+                        and jade_rows["glyph"] == "#81b8a8", str(jade_rows))
+            app.theme = "osaka-jade"
+            await pilot.pause()
+            await check("osaka-jade paints its page and selection from the palette",
+                        app.screen.styles.background == Color.parse("#111c18")
+                        and Color.parse(str(jade.boost)) == Color.parse("#32473b"),
+                        f"{app.screen.styles.background} / {jade.boost}")
+            app._list().set_selected(range(len(app.entries)))
+            for span in app._list().render().spans:
+                Style.parse(str(span.style))  # must not raise under the jade palette
+            await check("osaka-jade paints selected rows",
+                        app.query_one("#files").styles.color is not None)
+            await check("osaka-jade cycles right after carl-clear",
+                        themes.THEME_ORDER.index("osaka-jade")
+                        == themes.THEME_ORDER.index("carl-clear") + 1)
+            app.theme = "carl-clear"
+            await pilot.pause()
+
             gruvbox = FileMan(root, watch_devices=False, theme="gruvbox")
             await check("--theme can pick a built-in theme", gruvbox.theme_override == "gruvbox")
 
