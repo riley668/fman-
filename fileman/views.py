@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from typing import Callable
 
+from rich.errors import StyleSyntaxError
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.binding import Binding
+from textual.color import Color
 from textual.message import Message
 from textual.widgets import Static
 
@@ -170,7 +173,30 @@ class FileView(Static, can_focus=True):
             value = getattr(self.app.current_theme, name, None)
         except Exception:
             value = None
-        return str(value) if value else default
+        return self._rich_color(str(value), default) if value else default
+
+    @staticmethod
+    def _rich_color(value: str, default: str = "#2e2e2e") -> str:
+        """Turn a Textual theme colour into one Rich can actually parse.
+
+        Textual themes allow `#rrggbbaa` alpha, `transparent`, and `ansi_*` names; Rich's
+        style parser allows none of them, so `stylize(f"on {value}")` raised MissingStyle
+        and killed the app on the first selection repaint under the carl-clear theme.
+        """
+        candidate = value.strip()
+        if candidate == "transparent":
+            candidate = "default"  # let the terminal background show through
+        elif candidate.startswith("ansi_"):
+            candidate = candidate[5:]  # ansi_green -> green, ansi_default -> default
+        try:
+            Style.parse(f"on {candidate}")
+        except StyleSyntaxError:
+            try:
+                r, g, b = Color.parse(value).rgb  # drop the alpha channel
+            except Exception:
+                return default
+            return f"#{r:02x}{g:02x}{b:02x}"
+        return candidate
 
     # ------------------------------------------------------------------- mouse
 

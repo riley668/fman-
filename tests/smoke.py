@@ -15,6 +15,7 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="fman-test-config-")
 from fileman.app import FileMan  # noqa: E402
 from fileman.trash import trash_home  # noqa: E402
 from fileman import themes  # noqa: E402
+from rich.style import Style  # noqa: E402
 from textual.widgets import Input  # noqa: E402
 
 
@@ -402,6 +403,54 @@ async def main() -> None:
                         os.environ["XDG_CONFIG_HOME"] and
                         (Path(os.environ["XDG_CONFIG_HOME"]) / "fman" / "theme").read_text().strip()
                         == "carl-clear")
+            # carl-clear's boost/panel colours carry alpha (#2e2e2e88); Rich cannot parse
+            # those, so selecting under this theme used to kill the app on the repaint
+            await pilot.press("ctrl+a")
+            await pilot.pause()
+            await check("ctrl+a under carl-clear does not kill the app",
+                        len(app.selection) == len(app.entries), str(len(app.selection)))
+            painted = app._list().render()  # raises MissingStyle if a colour is unparseable
+            await check("carl-clear rows still render", len(painted.plain) > 0)
+            await pilot.press("escape")
+            await pilot.pause()
+            # every registered theme must be able to paint a selection row: alpha hex
+            # (carl-clear) and ansi_* / transparent names (ansi-dark, ansi-light) have no
+            # Rich equivalent and used to raise MissingStyle mid-render. Text.stylize()
+            # stores the string and only parses it when the row is rendered, so parse the
+            # spans ourselves instead of trusting render() not to raise.
+            app.selection = {e.path for e in app.entries}
+            broken = []
+            for name in sorted(app.available_themes):
+                app.theme = name
+                app._list().set_selected(range(len(app.entries)))  # the view's own tint
+                for span in app._list().render().spans:
+                    try:
+                        Style.parse(str(span.style))
+                    except Exception as exc:  # noqa: BLE001
+                        broken.append(f"{name}: {span.style!r} ({type(exc).__name__})")
+                        break
+            await check("every theme paints selection rows with a parseable style",
+                        not broken, str(broken))
+            # and for real: a keystroke forces a compositor repaint, which is the path
+            # that killed the process (`on #2e2e2e88` -> MissingStyle)
+            app.selection = set()
+            app._list().set_selected(())
+            for name in ("carl-clear", "ansi-dark"):
+                app.theme = name
+                await pilot.press("ctrl+a")
+                await pilot.pause()
+                await check(f"ctrl+a under {name} repaints without dying",
+                            len(app.selection) == len(app.entries), str(len(app.selection)))
+                await pilot.press("escape")
+                await pilot.pause()
+            await check("ansi themes keep native colours, not a black fallback",
+                        app._list()._rich_color("ansi_green") == "green"
+                        and app._list()._rich_color("ansi_default") == "default")
+            app.selection = set()
+            app._list().set_selected(())
+            app.theme = "carl-clear"  # the f4 cycling checks below assume we are here
+            await pilot.pause()
+
             for _ in range(len(themes.THEME_ORDER) - 1):
                 await pilot.press("f4")
                 await pilot.pause()
