@@ -22,6 +22,7 @@ C = {
     "green": "#8fae72",     # history_text_recv
     "pale": "#d5e6c7",      # status / reaction
     "white": "#ffffff",     # entry / unread
+    "charcoal": "#3a3a3a",  # body text for the clear (transparent) theme
     "graphite": "#2e2e2e",  # listborder
     "yellow": "#fdd633",    # usercolor 3
     "red": "#f28b82",       # usercolor 4
@@ -59,7 +60,9 @@ CARL_CLEAR = Theme(
     success=C["green"],
     warning=C["yellow"],
     error=C["red"],
-    foreground=C["fg"],
+    # the clear theme sits on the terminal's own background, so the carl near-white
+    # text disappears: use a dark grey instead
+    foreground=C["charcoal"],
     background="transparent",  # let the terminal/wallpaper show through
     surface="transparent",
     panel="#00000055",
@@ -89,7 +92,20 @@ DEFAULT_ROWS = {
     "glyph": "cyan",
 }
 
-PALETTES = {"carl": CARL_ROWS, "carl-clear": CARL_ROWS}
+# carl-clear sits on the terminal's own (usually light) background, so the sand names of
+# the solid carl theme vanish there: entries are drawn in the charcoal body colour
+# instead, and no entry text is left near-white.
+CARL_CLEAR_ROWS = {
+    "dir": f"bold {C['charcoal']}",
+    "exec": f"bold {C['charcoal']}",
+    "link": C["charcoal"],
+    "size": C["dim"],
+    "mtime": C["dimmer"],
+    "marker": C["yellow"],
+    "glyph": C["charcoal"],
+}
+
+PALETTES = {"carl": CARL_ROWS, "carl-clear": CARL_CLEAR_ROWS}
 
 THEME_ORDER = [
     "carl",

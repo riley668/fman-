@@ -33,8 +33,8 @@ from .views import FileView
 
 SORT_LABEL = {"name": "name", "size": "size", "mtime": "modified"}
 
-# Files handed to `glow --pager` instead of the desktop's default application.
-GLOW_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd", ".mdx", ".rst", ".org"}
+# Files opened in nvim instead of the desktop's default application.
+NVIM_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd", ".mdx", ".rst", ".org"}
 
 
 @dataclass
@@ -113,13 +113,22 @@ class FileMan(CommandMixin, App):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
+    /* the transparent theme draws on the user's own background, where the sand chrome is
+       near-white: Textual tags the app with -theme-<name>, so the bars can go transparent
+       and their text charcoal only for carl-clear */
+    App.-theme-carl-clear #tabs,
+    App.-theme-carl-clear #pathbar,
+    App.-theme-carl-clear #status {
+        background: transparent;
+        color: #3a3a3a;
+    }
     """
 
     BINDINGS = [
         Binding("j", "cursor_down", "Down", show=False),
         Binding("k", "cursor_up", "Up", show=False),
         Binding("right,l", "open", "Open", show=False),
-        Binding("v", "view_markdown", "View (glow)", show=False),
+        Binding("v", "view_markdown", "Open (nvim)", show=False),
         Binding("left,backspace,h", "parent", "Up one level", show=False),
         Binding("home", "goto_top", "Top", show=False),
         Binding("end", "goto_bottom", "Bottom", show=False),
@@ -552,7 +561,7 @@ class FileMan(CommandMixin, App):
             self.filter_text = ""
             self.call_later(self.reload)
             return
-        if entry.path.suffix.lower() in GLOW_SUFFIXES:
+        if entry.path.suffix.lower() in NVIM_SUFFIXES:
             self.view_markdown(entry.path)
             return
         if not open_with_default(entry.path):
@@ -565,15 +574,15 @@ class FileMan(CommandMixin, App):
         self.view_markdown(entry.path)
 
     def view_markdown(self, path: Path) -> None:
-        """Render `path` with glow through a pager, then come back to the TUI."""
-        if not shutil.which("glow"):
-            self.notify_error("glow is not installed")
+        """Open `path` in nvim, then come back to the TUI."""
+        if not shutil.which("nvim"):
+            self.notify_error("nvim is not installed")
             return
         try:
             with self.suspend():
-                subprocess.call(["glow", "--pager", str(path)])
+                subprocess.call(["nvim", str(path)])
         except (OSError, subprocess.SubprocessError) as exc:
-            self.notify_error(f"glow failed: {exc}")
+            self.notify_error(f"nvim failed: {exc}")
         self.call_later(self.reload)
 
     def action_parent(self) -> None:

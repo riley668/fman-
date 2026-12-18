@@ -16,7 +16,8 @@ from fileman.app import FileMan  # noqa: E402
 from fileman.trash import trash_home  # noqa: E402
 from fileman import themes  # noqa: E402
 from rich.style import Style  # noqa: E402
-from textual.widgets import Input  # noqa: E402
+from textual.color import Color  # noqa: E402
+from textual.widgets import Input, Static  # noqa: E402
 
 
 def make_tree(root: Path) -> None:
@@ -403,6 +404,23 @@ async def main() -> None:
                         os.environ["XDG_CONFIG_HOME"] and
                         (Path(os.environ["XDG_CONFIG_HOME"]) / "fman" / "theme").read_text().strip()
                         == "carl-clear")
+            # the clear theme draws on the user's own background: chrome text is charcoal
+            # on transparent bars, never the near-white sand of the solid theme
+            clear_rows = themes.palette_for("carl-clear")
+            await check("carl-clear gives files and folders one charcoal colour",
+                        "bold #3a3a3a" in clear_rows["dir"] and "#3a3a3a" in clear_rows["link"]
+                        and "bold #3a3a3a" in clear_rows["exec"], str(clear_rows))
+            bar = app.query_one("#pathbar", Static)
+            await check("carl-clear makes the bars transparent",
+                        bar.background_colors[1].a == 0, str(bar.background_colors))
+            await check("carl-clear darkens the path bar text",
+                        bar.styles.color == Color.parse("#3a3a3a"), str(bar.styles.color))
+            app.theme = "carl"
+            await pilot.pause()
+            await check("the solid theme keeps the sand path bar",
+                        bar.styles.color == Color.parse("#d3c8b4"), str(bar.styles.color))
+            app.theme = "carl-clear"  # the selection checks below run under this theme
+            await pilot.pause()
             # carl-clear's boost/panel colours carry alpha (#2e2e2e88); Rich cannot parse
             # those, so selecting under this theme used to kill the app on the repaint
             await pilot.press("ctrl+a")
