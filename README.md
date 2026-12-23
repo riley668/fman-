@@ -205,6 +205,10 @@ This project began as **fman**, a Python/Textual TUI, and before that as a Tauri
 React desktop app. `cfman` is a C rewrite of fman with the same layout and key map.
 The earlier implementations are not part of this repository.
 
+## License
+
+MIT — see [LICENSE](LICENSE).
+
 ## Limitations
 
 - Linux only: the device layer is built on `lsblk`, `udisksctl` and gvfs. The rest
