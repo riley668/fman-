@@ -1,0 +1,7 @@
+# build output
+cfman
+cfman.release
+src/*.o
+src/*.d
+tests/engine_test
+tests/*.d
