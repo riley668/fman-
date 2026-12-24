@@ -476,7 +476,10 @@ static void draw_pathbar(App *app, int y)
     sb_printf(&line, " %s", pretty);
     if (tab->label[0] != '\0')
         sb_printf(&line, "  [%s]", tab->label);
-    sb_printf(&line, "  ·  %zu items", app->entries != NULL ? app->entries->len : 0);
+    {
+        size_t count = app->entries != NULL ? app->entries->len : 0;
+        sb_printf(&line, "  ·  %zu item%s", count, count == 1 ? "" : "s");
+    }
     if (tab->selection.len > 0)
         sb_printf(&line, "  ·  %zu selected", tab->selection.len);
     if (app->clip_count > 0)
@@ -589,12 +592,32 @@ static void draw_status(App *app, int y)
 
     screen->row_kind = BAR_NONE;
     screen_fill(screen, y, 0, screen->width, ST_DIM);
-    screen_text(screen, y, 0, screen->width, sb_str(&line),
-                showing_notice ? ST_DIM : ST_TEXT);
+    if (!showing_notice) {
+        screen_text(screen, y, 0, screen->width, sb_str(&line), ST_TEXT);
+    } else {
+        /* a notice is showing: shorten the cursor line to the name and the
+           position so the notice never lands on top of it */
+        StrBuf shortline;
+        sb_init(&shortline);
+        if (entry == NULL) {
+            sb_add(&shortline, " ");
+        } else {
+            sb_add(&shortline, " ");
+            sb_add_sanitized(&shortline, entry->name);
+            sb_printf(&shortline, "   [%d/%zu]", app->view.index + 1,
+                      app->entries != NULL ? app->entries->len : 0);
+        }
+        int nw = utf8_width(app->notice);
+        int col = screen->width - nw - 1;
+        if (col < 12)
+            col = 12;
+        if (col > screen->width)
+            col = screen->width;
+        screen_text(screen, y, 0, col, sb_str(&shortline), ST_DIM);
+        screen_text(screen, y, col, screen->width - col, app->notice, ST_WARN);
+        sb_free(&shortline);
+    }
     sb_free(&line);
-    if (showing_notice)
-        screen_text(screen, y, screen->width > 60 ? 60 : 0, screen->width,
-                    app->notice, ST_WARN);
 }
 
 static void draw_footer(App *app, int y)
@@ -1154,6 +1177,14 @@ static void handle_key(App *app, int key)
             app->running = false;
         break;
     }
+    case K_TABNEXT:
+        if (app->tab_count > 1)
+            switch_tab(app, (app->active + 1) % app->tab_count);
+        break;
+    case K_TABPREV:
+        if (app->tab_count > 1)
+            switch_tab(app, (app->active + app->tab_count - 1) % app->tab_count);
+        break;
     case K_TAB:
         do_toggle_select(app);
         break;

@@ -39,11 +39,13 @@ static int translate(int ch)
     case KEY_END:
         return K_END;
     case KEY_PPAGE:
-    case KEY_SPREVIOUS:
         return K_PGUP;
     case KEY_NPAGE:
-    case KEY_SNEXT:
         return K_PGDN;
+    case KEY_SPREVIOUS: /* ctrl+pageup */
+        return K_TABPREV;
+    case KEY_SNEXT: /* ctrl+pagedown */
+        return K_TABNEXT;
     case '\n':
     case '\r':
     case KEY_ENTER:
