@@ -637,6 +637,8 @@ void app_draw(App *app)
     draw_tabs(app, 0);
     draw_pathbar(app, 1);
     view_ensure_visible(&app->view, body_rows);
+    /* the list needs the tab's selection set to mark the selected rows */
+    app->view.selection = &app->tabs[app->active].selection;
     view_draw(screen, &app->view, 2, body_rows);
     if (app->show_preview)
         draw_preview(app, 2, body_rows);
